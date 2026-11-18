@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>裁切前後的相似矩形</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;600&family=Noto+Serif+TC:wght@600&display=swap">
+<style>
+:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;padding:0}
+[hidden]{display:none!important}
+/* Layout: paper on a green cutting mat. Tools sit above the mat, measurements and questions beside it (below it on phones). */
+:root {
+  --bg: #e8eeeb;
+  --panel: #fafcfb;
+  --fg: #16231f;
+  --muted: #52635d;
+  --line: #c3d0ca;
+  --accent: #116149;
+  --accent-fg: #ffffff;
+  --accent-soft: #d8ebe3;
+  --good: #116149;
+  --good-soft: #d8ebe3;
+  --warn: #a4430f;
+  --warn-soft: #f8e6da;
+  /* The mat and the sheets are physical objects, so they look the same in both themes. */
+  --mat: #1f5c4c;
+  --mat-line: #3a7a68;
+  --mat-line-strong: #5a9a87;
+  --sheet: #f6f7f2;
+  --sheet-edge: #0f1f1a;
+  --cut: #f4bf4f;
+  --cut-edge: #8a3d06;
+  --waste: #10201b;
+  --crease: #c2185b;
+  --tag: #ffffff;
+  --handle: #ffffff;
+  --sans: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --serif: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111a17; --panel: #18231f; --fg: #e6efeb; --muted: #9bb0a8; --line: #33443d;
+    --accent: #6fd0ad; --accent-fg: #0b1b15; --accent-soft: #1d352c;
+    --good: #7fdcb9; --good-soft: #1d352c; --warn: #f2a878; --warn-soft: #3a2518;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111a17; --panel: #18231f; --fg: #e6efeb; --muted: #9bb0a8; --line: #33443d;
+  --accent: #6fd0ad; --accent-fg: #0b1b15; --accent-soft: #1d352c;
+  --good: #7fdcb9; --good-soft: #1d352c; --warn: #f2a878; --warn-soft: #3a2518;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.6; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible, #board:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app {
+  box-sizing: border-box; height: 100%; display: grid; gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: "tabs panel" "tools panel" "stage panel";
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 10px;
+}
+.tabs { grid-area: tabs; display: flex; gap: 6px; flex-wrap: wrap; }
+.tab {
+  min-height: 40px; padding: 4px 14px; background: transparent;
+  border: 1px solid var(--line); border-radius: 6px; color: var(--muted);
+}
+.tab b { font-weight: 600; color: var(--fg); margin-right: 6px; }
+.tab[aria-selected="true"] { background: var(--panel); border-color: var(--accent); color: var(--fg); box-shadow: inset 0 -3px 0 var(--accent); }
+.tools { grid-area: tools; display: flex; flex-wrap: wrap; gap: 6px; }
+.tool {
+  min-height: 42px; padding: 4px 16px; background: var(--panel);
+  border: 1px solid var(--muted); border-radius: 6px; font-weight: 600;
+}
+.tool:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); }
+.tool[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.tool:disabled { opacity: .42; cursor: default; }
+
+.stage { grid-area: stage; position: relative; min-height: 0; background: var(--mat); border-radius: 8px; overflow: hidden; }
+#board { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+#prompt {
+  position: absolute; left: 8px; top: 8px; width: fit-content; max-width: calc(100% - 16px);
+  padding: 3px 10px; border-radius: 6px; font-size: 14px; pointer-events: none;
+  background: var(--panel); color: var(--fg); border: 1px solid var(--line);
+}
+#prompt.alert { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
+
+.panel {
+  grid-area: panel; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 18px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px;
+}
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
+th, td { padding: 5px 4px; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; }
+th:first-child, td:first-child { text-align: left; }
+thead th { color: var(--muted); font-size: 13px; }
+td.ratio { font-weight: 600; }
+.swatch { display: inline-block; width: 11px; height: 11px; margin-right: 6px; border: 1px solid var(--muted); vertical-align: -1px; }
+.swatch.before { background: var(--sheet); }
+.swatch.after { background: var(--cut); }
+section { display: grid; gap: 8px; }
+h2 { margin: 0; font-family: var(--serif); font-size: 1.04rem; font-weight: 600; line-height: 1.55; text-wrap: balance; }
+.eyebrow { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .06em; color: var(--accent); }
+.define { margin: 0; font-size: 14px; color: var(--muted); }
+.gauge { display: grid; gap: 2px; }
+.track { position: relative; height: 12px; background: var(--line); border-radius: 2px; }
+/* Scale runs 0.5 to 1.5, so the accepted 0.95 to 1.05 band covers 45% to 55%. */
+.band { position: absolute; left: 45%; width: 10%; top: 0; bottom: 0; background: var(--good); }
+.marker { position: absolute; top: -4px; bottom: -4px; width: 4px; margin-left: -2px; background: var(--fg); border-radius: 1px; }
+.ticks { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+tr.score td { border-bottom: 0; font-weight: 600; }
+.status { padding: 8px 10px; border-radius: 6px; background: var(--accent-soft); font-size: 14px; }
+.status.ok { background: var(--good-soft); color: var(--good); }
+.status.no { background: var(--warn-soft); color: var(--warn); }
+.status:empty { display: none; }
+
+@media (max-width: 899px) {
+  html, body { height: auto; }
+  .app {
+    height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto;
+    grid-template-areas: "tabs" "tools" "stage" "panel";
+  }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; }
+  .tab { padding: 2px 6px; font-size: 13px; line-height: 1.35; }
+  .tab b { display: block; margin: 0; }
+  .tools { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  .tool { padding: 2px; font-size: 13px; line-height: 1.25; word-break: keep-all; }
+  .stage { height: min(118vw, 62dvh); min-height: 320px; }
+  .panel { overflow: visible; }
+  #prompt { font-size: 13px; padding: 2px 8px; }
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="tabs" role="tablist" aria-label="情境">
+    <button type="button" class="tab" role="tab" id="tab1" data-scenario="0"><b>Scenario 1</b>裁切成兩半</button>
+    <button type="button" class="tab" role="tab" id="tab2" data-scenario="1"><b>Scenario 2</b>裁掉正方形</button>
+  </div>
+  <div class="tools" role="toolbar" aria-label="操作">
+    <button type="button" class="tool" id="toolSize">調整矩形<wbr>尺寸</button>
+    <button type="button" class="tool" id="toolConfirm">確定尺寸</button>
+    <button type="button" class="tool" id="toolCut"></button>
+    <button type="button" class="tool" id="toolAlign">對齊</button>
+    <button type="button" class="tool" id="toolScale">縮放</button>
+  </div>
+
+  <div class="stage">
+    <svg id="board" tabindex="0" aria-label="切割墊上的矩形"><g id="mat"></g><g id="scene"></g></svg>
+    <div id="prompt" role="status"></div>
+  </div>
+
+  <aside class="panel">
+    <table>
+      <thead><tr><th></th><th>短邊</th><th>長邊</th><th>長 ÷ 短</th></tr></thead>
+      <tbody id="readout"></tbody>
+    </table>
+
+    <section>
+      <p class="eyebrow">問題</p>
+      <h2>裁切前後的矩形有多相似？</h2>
+      <p class="define">相似度 = 裁切後的長寬比 ÷ 裁切前的長寬比。越接近 1 越相似，在 1 ± 0.05 的範圍內可接受。</p>
+      <div class="gauge" id="gauge" hidden aria-hidden="true">
+        <div class="track"><span class="band"></span><span class="marker" id="gaugeMarker"></span></div>
+        <div class="ticks"><span>0.5</span><span>1</span><span>1.5</span></div>
+      </div>
+      <div class="status" id="q1msg"></div>
+    </section>
+
+    <section>
+      <p class="eyebrow">問題</p>
+      <h2>調整矩形的長寬，使得裁切前後形狀相似。</h2>
+      <div class="status" id="q2msg"></div>
+    </section>
+
+    <section>
+      <p class="eyebrow">挑戰</p>
+      <h2 id="chTitle"></h2>
+    </section>
+  </aside>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var board = $('board');
+  var ACCEPT = 0.05; // similarity within 1 ± 0.05 is acceptable
+  var HOME = { x: 100, y: 100 }; // a major grid point on the mat, so sizes can be read off the squares
+
+  var CONFIG = [
+    {
+      kind: 'half', cutLabel: '裁切成兩半', chTitle: '精確地說，什麼樣的形狀在裁切前後會相似？長寬比應該是多少？', sample: { w: 300, h: 360 },
+    },
+    {
+      kind: 'square', cutLabel: '裁掉正方形', chTitle: '精確地說，什麼樣的形狀在裁切掉 1 個正方形前後會相似？長寬比應該是多少？', sample: { w: 400, h: 320 },
+    }
+  ];
+
+  function fresh(i) {
+    var s = CONFIG[i].sample;
+    return {
+      r: { x: HOME.x, y: HOME.y, w: s.w, h: s.h }, phase: 'rect', k: 1, sel: 'before', tool: 'size', sized: false,
+      q2: false
+    };
+  }
+  var scenes = [fresh(0), fresh(1)];
+  var active = 0;
+  var sc = scenes[0], cfg = CONFIG[0];
+  var W = 800, H = 640, unit = 1;
+  var anim = null, gesture = null, alertMsg = '', alertTimer = null;
+
+  // ---------- Geometry ----------
+  function sortDims(w, h) { return { w: Math.min(w, h), h: Math.max(w, h) }; }
+  // Dimensions of o turned so its long side runs the same way as the long side of ref.
+  function matchOrientation(o, ref) {
+    var d = sortDims(o.w, o.h);
+    return ref.w >= ref.h ? { w: d.h, h: d.w } : d;
+  }
+  // The piece that remains after cutting, at scale 1 and in the original orientation.
+  function pieceOf(r) {
+    var land = r.w >= r.h;
+    if (cfg.kind === 'half') {
+      return land ? { x: r.x, y: r.y, w: r.w / 2, h: r.h } : { x: r.x, y: r.y, w: r.w, h: r.h / 2 };
+    }
+    var used = squareCount(r) * Math.min(r.w, r.h);
+    return land ? { x: r.x + used, y: r.y, w: r.w - used, h: r.h } : { x: r.x, y: r.y + used, w: r.w, h: r.h - used };
+  }
+  // Squares come off until the original short side is the larger side of what remains.
+  function squareCount(r) {
+    return Math.ceil(Math.max(r.w, r.h) / Math.min(r.w, r.h) - 1e-9) - 1;
+  }
+  function squaresOf(r) {
+    var s = Math.min(r.w, r.h), land = r.w >= r.h, list = [];
+    for (var i = 0; i < squareCount(r); i++) {
+      list.push({ x: r.x + (land ? i * s : 0), y: r.y + (land ? 0 : i * s), w: s, h: s });
+    }
+    return list;
+  }
+  function hasPiece() { return sc.phase === 'cut' || sc.phase === 'aligned'; }
+  function afterRect() {
+    if (!hasPiece()) return null;
+    var p = pieceOf(sc.r);
+    if (p.w < 0.5 || p.h < 0.5) return null;
+    if (sc.phase === 'aligned') {
+      var d = matchOrientation(p, sc.r);
+      return { x: sc.r.x, y: sc.r.y, w: d.w * sc.k, h: d.h * sc.k };
+    }
+    return { x: p.x, y: p.y, w: p.w * sc.k, h: p.h * sc.k };
+  }
+  function ratioOf(o) { return Math.max(o.w, o.h) / Math.min(o.w, o.h); }
+  function similarity() {
+    var a = afterRect();
+    return a ? ratioOf(a) / ratioOf(sc.r) : null;
+  }
+  function accepted(s) { return Math.abs(s - 1) <= ACCEPT; }
+
+  function clampAfter() {
+    var a = afterRect();
+    if (!a) return;
+    var over = Math.max(a.w / (W - a.x - 10), a.h / (H - a.y - 34));
+    if (over > 1) sc.k /= over;
+  }
+  function setSize(w, h) {
+    var r = sc.r;
+    w = Math.max(40, Math.min(w, W - r.x - 10));
+    h = Math.max(40, Math.min(h, H - r.y - 34));
+    r.w = w; r.h = h;
+    clampAfter();
+  }
+
+  // ---------- Drawing ----------
+  function rect(x, y, w, h, style, extra) {
+    return '<rect x="' + x + '" y="' + y + '" width="' + Math.max(w, 0) + '" height="' + Math.max(h, 0) + '" style="' + style + '"' + (extra || '') + '/>';
+  }
+  function line(x1, y1, x2, y2, color, px, dash) {
+    return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" style="stroke:' + color + ';stroke-width:' + px * unit + 'px;stroke-linecap:round' + (dash ? ';stroke-dasharray:' + dash.map(function (d) { return d * unit; }).join(' ') : '') + '"/>';
+  }
+  function edgeStyle(fill, opacity, edge, px) {
+    return 'fill:' + fill + ';fill-opacity:' + opacity + ';stroke:' + edge + ';stroke-width:' + px * unit + 'px';
+  }
+  function label(x, y, text, color, anchor) {
+    return '<text x="' + x + '" y="' + y + '" text-anchor="' + (anchor || 'start') + '" style="font:600 ' + 14 * unit + 'px var(--sans);fill:' + color + '">' + text + '</text>';
+  }
+  function creaseOfSquare(q, land) {
+    return land ? [q.x + q.w, q.y, q.x + q.w, q.y + q.h] : [q.x, q.y + q.h, q.x + q.w, q.y + q.h];
+  }
+  function creaseStroke(c, opacity) {
+    return '<g style="opacity:' + opacity + '">' + line(c[0], c[1], c[2], c[3], 'var(--crease)', 2.5, [8, 6]) + '</g>';
+  }
+  function creaseLine(r, opacity) {
+    if (cfg.kind === 'half') {
+      return creaseStroke(r.w >= r.h ? [r.x + r.w / 2, r.y, r.x + r.w / 2, r.y + r.h] : [r.x, r.y + r.h / 2, r.x + r.w, r.y + r.h / 2], opacity);
+    }
+    return squaresOf(r).map(function (q) { return creaseStroke(creaseOfSquare(q, r.w >= r.h), opacity); }).join('');
+  }
+  function wasteRects(r, opacity) {
+    return squaresOf(r).map(function (q) { return rect(q.x, q.y, q.w, q.h, 'fill:var(--waste);fill-opacity:' + opacity + ';stroke:none'); }).join('');
+  }
+  // The short side swings like a compass onto the long side, which shows the piece really is a square.
+  function swing(q, land, t, opacity) {
+    var pivot = land ? { x: q.x, y: q.y + q.h } : { x: q.x + q.w, y: q.y };
+    var start = land ? -90 : 180;
+    var a = (start +(land ? 1 : -1) * 90 * t) * Math.PI / 180, s = q.w;
+    var sx = q.x, sy = q.y;
+    var tx = pivot.x + s * Math.cos(a), ty = pivot.y + s * Math.sin(a);
+    return '<g style="opacity:' + opacity + '">' +
+      '<path d="M' + sx + ' ' + sy + 'A' + s + ' ' + s + ' 0 0 ' + (land ? 1 : 0) + ' ' + tx + ' ' + ty + '" style="fill:none;stroke:var(--crease);stroke-width:' + 2 * unit + 'px;stroke-dasharray:' + 3 * unit + ' ' + 5 * unit + '"/>' +
+      line(pivot.x, pivot.y, tx, ty, 'var(--crease)', 3.5) +
+      '<circle cx="' + pivot.x + '" cy="' + pivot.y + '" r="' + 4.5 * unit + '" style="fill:var(--crease)"/></g>';
+  }
+  function handle(o) {
+    var s = 15 * unit, x = o.x + o.w, y = o.y + o.h;
+    return rect(x - s / 2, y - s / 2, s, s, 'fill:var(--handle);stroke:var(--crease);stroke-width:' + 3 * unit + 'px');
+  }
+
+  function drawFold(r, p, q) {
+    // p: crease fade-in, q: fold progress. The far half swings over the crease with a little perspective.
+    var land = r.w >= r.h, out = rect(r.x, r.y, r.w, r.h, edgeStyle('var(--sheet)', q > 0 ? 0 : 1, 'var(--sheet-edge)', 1.5));
+    var half = pieceOf(r);
+    out += rect(half.x, half.y, half.w, half.h, 'fill:var(--sheet);stroke:var(--sheet-edge);stroke-width:' + 1.5 * unit + 'px');
+    if (q <= 0) {
+      out += rect(r.x + (land ? r.w / 2 : 0), r.y + (land ? 0 : r.h / 2), land ? r.w / 2 : r.w, land ? r.h : r.h / 2, 'fill:var(--sheet);stroke:var(--sheet-edge);stroke-width:' + 1.5 * unit + 'px');
+      return out + creaseLine(r, p);
+    }
+    var a = Math.PI * q, c = Math.cos(a), lift = 1 + 0.14 * Math.sin(a);
+    var pts;
+    if (land) {
+      var cx = r.x + r.w / 2, far = cx + (r.w / 2) * c, mid = r.y + r.h / 2, hh = (r.h / 2) * lift;
+      pts = [cx, r.y, far, mid - hh, far, mid + hh, cx, r.y + r.h];
+    } else {
+      var cy = r.y + r.h / 2, farY = cy + (r.h / 2) * c, midX = r.x + r.w / 2, hw = (r.w / 2) * lift;
+      pts = [r.x, cy, midX - hw, farY, midX + hw, farY, r.x + r.w, cy];
+    }
+    out += '<polygon points="' + pts.join(' ') + '" style="fill:' + (q < 0.5 ? 'var(--sheet)' : 'var(--cut)') + ';stroke:' + (q < 0.5 ? 'var(--sheet-edge)' : 'var(--cut-edge)') + ';stroke-width:' + 1.5 * unit + 'px"/>';
+    if (q < 0.98) out += creaseLine(r, 1);
+    return out;
+  }
+
+  function renderScene() {
+    var out = '', r = sc.r, a = afterRect();
+    if (anim && anim.draw) {
+      out = anim.draw();
+    } else if (r) {
+      var before = sc.sel === 'before', after = sc.sel === 'after';
+      if (sc.phase === 'rect') {
+        out += rect(r.x, r.y, r.w, r.h, edgeStyle('var(--sheet)', 1, 'var(--sheet-edge)', before ? 2.5 : 1.5));
+      } else if (sc.phase === 'cut') {
+        if (cfg.kind === 'half') {
+          out += rect(r.x, r.y, r.w, r.h, edgeStyle('var(--sheet)', 0.45, 'var(--sheet-edge)', before ? 2.5 : 1.5) + ';stroke-dasharray:' + 7 * unit + ' ' + 5 * unit);
+        } else {
+          out += rect(r.x, r.y, r.w, r.h, edgeStyle('var(--sheet)', 1, 'var(--sheet-edge)', before ? 2.5 : 1.5));
+          out += wasteRects(r, 0.74);
+        }
+        if (a) out += rect(a.x, a.y, a.w, a.h, edgeStyle('var(--cut)', 0.92, 'var(--cut-edge)', after ? 2.5 : 1.5));
+        out += creaseLine(r, 1);
+      } else if (sc.phase === 'aligned') {
+        out += rect(r.x, r.y, r.w, r.h, edgeStyle('var(--sheet)', 1, 'var(--sheet-edge)', before ? 2.5 : 1.5));
+        if (a) out += rect(a.x, a.y, a.w, a.h, edgeStyle('var(--cut)', 0.68, 'var(--cut-edge)', after ? 2.5 : 1.5));
+      }
+      out += label(r.x, r.y + r.h + 20 * unit, '裁切前', 'var(--tag)');
+      if (a) out += label(a.x + 6 * unit, a.y + a.h - 8 * unit, '裁切後', 'var(--cut-edge)');
+      if (sc.tool === 'scale' || sc.tool === 'size') {
+        if (before) out += handle(r);
+        if (after && a) out += handle(a);
+      }
+    }
+    $('scene').innerHTML = out;
+  }
+  function renderMat() {
+    var d = '', dd = '';
+    for (var x = 0; x <= W; x += 20) { if (x % 100 === 0) dd += 'M' + x + ' 0V' + H; else d += 'M' + x + ' 0V' + H; }
+    for (var y = 0; y <= H; y += 20) { if (y % 100 === 0) dd += 'M0 ' + y + 'H' + W; else d += 'M0 ' + y + 'H' + W; }
+    $('mat').innerHTML = '<rect x="0" y="0" width="' + W + '" height="' + H + '" style="fill:var(--mat)"/>' +
+      '<path d="' + d + '" style="fill:none;stroke:var(--mat-line);stroke-width:' + 0.6 * unit + 'px"/>' +
+      '<path d="' + dd + '" style="fill:none;stroke:var(--mat-line-strong);stroke-width:' + 1 * unit + 'px"/>';
+  }
+
+  // ---------- Panel ----------
+  function row(name, cls, o) {
+    if (!o) return '<tr><td><span class="swatch ' + cls + '"></span>' + name + '</td><td>—</td><td>—</td><td>—</td></tr>';
+    var d = sortDims(o.w, o.h);
+    return '<tr><td><span class="swatch ' + cls + '"></span>' + name + '</td><td>' + d.w.toFixed(0) + '</td><td>' + d.h.toFixed(0) + '</td><td class="ratio">' + (d.h / d.w).toFixed(3) + '</td></tr>';
+  }
+  function promptText() {
+    if (anim) return cfg.kind === 'half' ? '對摺中' : '裁切中';
+    if (sc.tool === 'size') return '拖動右下角調整尺寸，完成後按〔確定尺寸〕';
+    if (sc.tool === 'scale') return '拖動右下角，把裁切後的矩形等比放大';
+    if (sc.phase === 'rect') return '按〔' + cfg.cutLabel + '〕';
+    if (sc.phase === 'cut') return '按〔對齊〕比較兩個矩形的形狀';
+    return '按〔縮放〕，把裁切後的矩形放大';
+  }
+  function renderUi() {
+    $('tab1').setAttribute('aria-selected', active === 0);
+    $('tab2').setAttribute('aria-selected', active === 1);
+    $('toolCut').textContent = cfg.cutLabel;
+    $('chTitle').textContent = cfg.chTitle;
+    var busy = !!anim;
+    $('toolSize').disabled = busy;
+    $('toolSize').setAttribute('aria-pressed', sc.tool === 'size');
+    $('toolConfirm').disabled = busy || sc.tool !== 'size';
+    $('toolCut').disabled = busy || sc.phase !== 'rect' || !sc.sized;
+    $('toolAlign').disabled = busy || sc.phase !== 'cut' || !afterRect();
+    $('toolScale').disabled = busy || sc.phase !== 'aligned';
+    $('toolScale').setAttribute('aria-pressed', sc.tool === 'scale');
+
+    var el = $('prompt');
+    el.className = alertMsg ? 'alert' : '';
+    el.textContent = alertMsg || promptText();
+
+    var g = busy ? null : similarity();
+    $('readout').innerHTML = row('裁切前', 'before', sc.r) + row('裁切後', 'after', busy ? null : afterRect()) +
+      '<tr class="score"><td colspan="3">相似度（後 ÷ 前）</td><td>' + (g === null ? '—' : g.toFixed(3)) + '</td></tr>';
+
+    $('gauge').hidden = g === null;
+    if (g !== null) $('gaugeMarker').style.left = Math.max(0, Math.min(100, (g - 0.5) * 100)) + '%';
+    var q1 = $('q1msg');
+    if (g === null) { q1.className = 'status'; q1.textContent = '先按〔' + cfg.cutLabel + '〕，這裡會算出相似度。'; }
+    else {
+      q1.className = 'status' + (accepted(g) ? ' ok' : ' no');
+      q1.textContent = ratioOf(afterRect()).toFixed(3) + ' ÷ ' + ratioOf(sc.r).toFixed(3) + ' = ' + g.toFixed(3) + '，' +
+        (accepted(g) ? '在可接受的範圍內。' : '在可接受的範圍外。');
+    }
+
+    if (g !== null && accepted(g)) sc.q2 = true;
+    var q2 = $('q2msg');
+    if (g === null) { q2.className = 'status'; q2.textContent = '目標是讓相似度落在 0.95 到 1.05 之間。'; }
+    else if (accepted(g)) { q2.className = 'status ok'; q2.textContent = '做到了。相似度 ' + g.toFixed(3) + ' 落在 0.95 到 1.05 之間。'; }
+    else if (sc.q2) { q2.className = 'status'; q2.textContent = '你剛才調進範圍過。目前相似度 ' + g.toFixed(3) + '。'; }
+    else { q2.className = 'status'; q2.textContent = '相似度 ' + g.toFixed(3) + '，目標是 0.95 到 1.05。按〔調整矩形尺寸〕改變長寬，再裁切一次。'; }
+  }
+  function refresh() { renderScene(); renderUi(); }
+  function flash(msg) {
+    alertMsg = msg;
+    clearTimeout(alertTimer);
+    alertTimer = setTimeout(function () { alertMsg = ''; renderUi(); }, 2800);
+    renderUi();
+  }
+
+  // ---------- Animation ----------
+  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  function play(ms, draw, done) {
+    if (reduced.matches) { done(); refresh(); return; }
+    var start = null, owner = sc;
+    anim = { draw: function () { return draw(anim.p); }, p: 0 };
+    refresh();
+    function frame(now) {
+      if (start === null) start = now;
+      anim.p = Math.min(1, (now - start) / ms);
+      renderScene();
+      if (anim.p < 1) requestAnimationFrame(frame);
+      else { anim = null; done(); if (owner === sc) refresh(); }
+    }
+    requestAnimationFrame(frame);
+  }
+  function ease(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+  function seg(p, a, b) { return ease(Math.max(0, Math.min(1, (p - a) / (b - a)))); }
+
+  function doCut() {
+    var r = sc.r;
+    if (cfg.kind === 'square' && Math.abs(r.w - r.h) < 2) { flash('這是正方形，裁掉後不會剩下矩形。請先改變長寬。'); return; }
+    sc.sel = null;
+    var done = function () { sc.phase = 'cut'; sc.k = 1; };
+    if (cfg.kind === 'half') {
+      play(1900, function (p) { return drawFold(r, seg(p, 0, 0.3), seg(p, 0.38, 1)); }, done);
+    } else {
+      var squares = squaresOf(r), rest = pieceOf(r), n = squares.length, land = r.w >= r.h;
+      // Each square gets its own compass swing, crease and darkening; long strips speed up to stay watchable.
+      play(Math.max(1900, Math.min(1900 * n, 7000)), function (p) {
+        var out = rect(r.x, r.y, r.w, r.h, edgeStyle('var(--sheet)', 1, 'var(--sheet-edge)', 1.5));
+        var overlay = '', pos = p * n;
+        squares.forEach(function (q, i) {
+          var l = Math.max(0, Math.min(1, pos - i));
+          if (l <= 0) return;
+          var sw = seg(l, 0, 0.5), c = seg(l, 0.45, 0.62), d = seg(l, 0.6, 1);
+          out += rect(q.x, q.y, q.w, q.h, 'fill:var(--waste);fill-opacity:' + 0.74 * d + ';stroke:none');
+          overlay += creaseStroke(creaseOfSquare(q, land), c);
+          if (d < 1) overlay += swing(q, land, sw, 1 - d);
+        });
+        var lastDark = seg(pos - (n - 1), 0.6, 1);
+        if (lastDark > 0) out += '<g style="opacity:' + lastDark + '">' + rect(rest.x, rest.y, rest.w, rest.h, edgeStyle('var(--cut)', 0.92, 'var(--cut-edge)', 1.5)) + '</g>';
+        return out + overlay;
+      }, done);
+    }
+  }
+
+  // The original stays where it is. Only the cut piece turns and travels to its top-left corner.
+  function doAlign() {
+    var r = sc.r, a = afterRect();
+    if (!a) return;
+    var d = matchOrientation(a, r);
+    var rot = d.w === a.w ? 0 : 90;
+    var c0 = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
+    var c1 = { x: r.x + d.w / 2, y: r.y + d.h / 2 };
+    sc.sel = null;
+    play(1100, function (p) {
+      var t = ease(p);
+      var cx = c0.x + (c1.x - c0.x) * t, cy = c0.y + (c1.y - c0.y) * t;
+      var base = cfg.kind === 'half' ? 0.45 + 0.55 * t : 1;
+      return rect(r.x, r.y, r.w, r.h, edgeStyle('var(--sheet)', base, 'var(--sheet-edge)', 1.5)) +
+        (cfg.kind === 'square' ? wasteRects(r, 0.74 * (1 - t)) : '') +
+        creaseLine(r, 1 - t) +
+        '<g transform="translate(' + cx + ' ' + cy + ') rotate(' + rot * t + ')">' +
+        rect(-a.w / 2, -a.h / 2, a.w, a.h, edgeStyle('var(--cut)', 0.92 - 0.24 * t, 'var(--cut-edge)', 1.5)) + '</g>';
+    }, function () { sc.phase = 'aligned'; });
+  }
+
+  // ---------- Pointer ----------
+  function toLocal(e) {
+    var m = board.getScreenCTM().inverse();
+    var pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(m);
+    return { x: pt.x, y: pt.y };
+  }
+  function nearCorner(p, o, r) { return o && Math.hypot(p.x - (o.x + o.w), p.y - (o.y + o.h)) <= r; }
+  function clampToBoard(p) { return { x: Math.max(0, Math.min(W, p.x)), y: Math.max(0, Math.min(H, p.y)) }; }
+
+  board.addEventListener('pointerdown', function (e) {
+    if (anim) return;
+    board.setPointerCapture(e.pointerId);
+    var p = clampToBoard(toLocal(e)), touch = e.pointerType === 'touch', R = (touch ? 28 : 16) * unit;
+    if (sc.tool === 'size') {
+      if (nearCorner(p, sc.r, R)) gesture = { type: 'size' };
+      return;
+    }
+    if (sc.tool === 'scale') {
+      if (nearCorner(p, afterRect(), R)) gesture = { type: 'after' };
+    }
+  });
+  board.addEventListener('pointermove', function (e) {
+    if (anim) return;
+    var p = clampToBoard(toLocal(e));
+    if (!gesture) return;
+    if (gesture.type === 'size') {
+      setSize(p.x - sc.r.x, p.y - sc.r.y);
+      refresh();
+    } else if (gesture.type === 'after') {
+      var base = afterBase();
+      var k = ((p.x - base.x) * base.w + (p.y - base.y) * base.h) / (base.w * base.w + base.h * base.h);
+      sc.k = Math.max(1, k);
+      clampAfter();
+      refresh();
+    }
+  });
+  function afterBase() {
+    var keep = sc.k;
+    sc.k = 1;
+    var b = afterRect();
+    sc.k = keep;
+    return b;
+  }
+  board.addEventListener('pointerup', function () { gesture = null; });
+  board.addEventListener('pointercancel', function () { gesture = null; });
+
+  board.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && sc.tool === 'scale') { sc.tool = 'none'; sc.sel = null; refresh(); return; }
+    if ((sc.tool !== 'scale' && sc.tool !== 'size') || !sc.sel || anim) return;
+    var dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    var dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (!dx && !dy) return;
+    e.preventDefault();
+    if (sc.tool === 'size') setSize(sc.r.w + dx, sc.r.h + dy);
+    else { sc.k = Math.max(1, sc.k + (dx - dy) * 0.005); clampAfter(); }
+    refresh();
+  });
+
+  // ---------- Controls ----------
+  function switchTo(i) {
+    active = i; sc = scenes[i]; cfg = CONFIG[i];
+    alertMsg = '';
+    refresh();
+  }
+  document.querySelectorAll('[data-scenario]').forEach(function (b) {
+    b.addEventListener('click', function () { if (!anim) switchTo(parseInt(b.dataset.scenario, 10)); });
+  });
+  // Going back to sizing starts over from one uncut rectangle with the same dimensions.
+  $('toolSize').addEventListener('click', function () {
+    sc.r.x = HOME.x; sc.r.y = HOME.y;
+    sc.phase = 'rect'; sc.k = 1; sc.sized = false;
+    sc.tool = 'size'; sc.sel = 'before';
+    setSize(sc.r.w, sc.r.h);
+    refresh();
+  });
+  $('toolConfirm').addEventListener('click', function () {
+    sc.sized = true; sc.tool = 'none'; sc.sel = null;
+    refresh();
+  });
+  $('toolCut').addEventListener('click', function () { doCut(); });
+  $('toolAlign').addEventListener('click', function () { sc.tool = 'none'; doAlign(); });
+  $('toolScale').addEventListener('click', function () {
+    sc.tool = sc.tool === 'scale' ? 'none' : 'scale';
+    sc.sel = sc.tool === 'scale' ? 'after' : null;
+    refresh();
+  });
+
+  // ---------- Boot ----------
+  function measure() {
+    var rc = board.getBoundingClientRect();
+    if (!rc.width) return;
+    var wantW = rc.width < 600 ? 620 : 800, wantH = Math.round(wantW * rc.height / rc.width);
+    var changed = wantW !== W || wantH !== H;
+    W = wantW; H = wantH;
+    unit = W / rc.width;
+    board.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    if (changed) {
+      var keep = sc;
+      scenes.forEach(function (s) {
+        sc = s;
+        var r = s.r;
+        var f = Math.min(1, (W - r.x - 10) / r.w, (H - r.y - 34) / r.h);
+        if (f < 1) { r.w *= f; r.h *= f; }
+        var save = cfg;
+        cfg = CONFIG[scenes.indexOf(s)];
+        clampAfter();
+        cfg = save;
+      });
+      sc = keep;
+    }
+    renderMat();
+  }
+  measure();
+  switchTo(0);
+  new ResizeObserver(function () { measure(); refresh(); }).observe(board);
+})();
+</script>
+</body>
+</html>
